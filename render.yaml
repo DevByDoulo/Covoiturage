@@ -1,0 +1,153 @@
+# Déploiement de YOBALEMAsn sur Render (Blueprint) : https://render.com/docs/blueprint-spec
+# Render → New → Blueprint → dépôt DevByDoulo/Covoiturage, branche main. Les variables « sync: false »
+# sont demandées à la création (laisser vide ce qui n'est pas encore prêt). Guide : docs/deploiement-render.md
+#
+# Adresses publiques attendues (nom du service + .onrender.com). Si Render ajoute un suffixe parce qu'un nom
+# est déjà pris, corriger les URL ci-dessous (rewrite /api, CORS, IA, paiement) puis re-synchroniser.
+#   site : https://yobalemasn.onrender.com
+#   API  : https://yobalemasn-api.onrender.com
+#   IA   : https://yobalemasn-ia.onrender.com
+
+databases:
+  # PostgreSQL 16 ; PostGIS est activé par la migration V1 (CREATE EXTENSION postgis).
+  # Offre gratuite : base supprimée au bout de 30 jours, passer en basic-256mb pour la garder.
+  - name: yobalemasn-db
+    plan: free
+    region: frankfurt
+    postgresMajorVersion: "16"
+    databaseName: covoiturage
+    user: covoiturage
+    ipAllowList: [] # accessible seulement depuis les services Render
+
+services:
+  # ---------------------------------------------------------------- API Spring Boot (Docker, Java 21)
+  - type: web
+    name: yobalemasn-api
+    runtime: docker
+    plan: free
+    region: frankfurt
+    dockerfilePath: ./backend/Convoiturage/Dockerfile
+    dockerContext: ./backend/Convoiturage
+    healthCheckPath: /actuator/health
+    autoDeploy: true
+    buildFilter:
+      paths: ["backend/**"]
+    envVars:
+      - key: SPRING_PROFILES_ACTIVE
+        value: prod
+      # URL JDBC construite par application.yaml : jdbc:postgresql://<hote>:<port>/covoiturage
+      - key: COVOITIA_DB_HOTE
+        fromDatabase: { name: yobalemasn-db, property: host }
+      - key: COVOITIA_DB_PORT
+        fromDatabase: { name: yobalemasn-db, property: port }
+      - key: COVOITIA_DB_USERNAME
+        fromDatabase: { name: yobalemasn-db, property: user }
+      - key: COVOITIA_DB_PASSWORD
+        fromDatabase: { name: yobalemasn-db, property: password }
+      # Valeur aléatoire de 256 bits encodée en Base64, générée une fois par Render.
+      - key: COVOITIA_JWT_SECRET
+        generateValue: true
+      - key: CORS_ALLOWED_ORIGINS
+        value: https://yobalemasn.onrender.com
+      - key: IA_TARIFICATION_URL
+        value: https://yobalemasn-ia.onrender.com
+      - key: IA_TARIFICATION_DELAI
+        value: 2s
+      - key: PAIEMENT_URL_RETOUR
+        value: https://yobalemasn.onrender.com
+      - key: PAIEMENT_URL_API
+        value: https://yobalemasn-api.onrender.com
+      # Offre gratuite : disque éphémère, photos et documents perdus à chaque redéploiement.
+      # Avec un disque (offre payante), décommenter le bloc « disk » et mettre /var/data/uploads.
+      - key: STOCKAGE_REPERTOIRE
+        value: /app/uploads
+      # Premier administrateur (mot de passe de 12 caractères minimum), créé s'il n'en existe aucun.
+      - key: ADMIN_EMAIL
+        sync: false
+      - key: ADMIN_PASSWORD
+        sync: false
+      - key: ADMIN_TELEPHONE
+        sync: false
+      # Envoi des codes de vérification par e-mail (Gmail : mot de passe d'application).
+      - key: SPRING_MAIL_HOST
+        value: smtp.gmail.com
+      - key: SPRING_MAIL_PORT
+        value: "587"
+      - key: SPRING_MAIL_USERNAME
+        sync: false
+      - key: SPRING_MAIL_PASSWORD
+        sync: false
+      - key: SPRING_MAIL_PROPERTIES_MAIL_SMTP_AUTH
+        value: "true"
+      - key: SPRING_MAIL_PROPERTIES_MAIL_SMTP_STARTTLS_ENABLE
+        value: "true"
+      # Services externes : vides = fonctionnalité désactivée (voir application.yaml).
+      - key: GOOGLE_CLIENT_ID
+        sync: false
+      - key: GOOGLE_MAPS_API_KEY
+        sync: false
+      - key: APPLE_CLIENT_ID
+        sync: false
+      - key: WAVE_API_KEY
+        sync: false
+      - key: WAVE_SECRET_WEBHOOK
+        sync: false
+      - key: PAYDUNYA_MASTER_KEY
+        sync: false
+      - key: PAYDUNYA_PRIVATE_KEY
+        sync: false
+      - key: PAYDUNYA_TOKEN
+        sync: false
+      - key: PAYDUNYA_MODE
+        value: test
+      # Push FCM : déposer la clé du compte de service en « Secret File » nommé firebase.json,
+      # puis mettre /etc/secrets/firebase.json ici.
+      - key: FIREBASE_CREDENTIALS_PATH
+        sync: false
+    # disk:
+    #   name: fichiers
+    #   mountPath: /var/data
+    #   sizeGB: 1
+
+  # ---------------------------------------------------------------- Service de prix IA (FastAPI)
+  - type: web
+    name: yobalemasn-ia
+    runtime: python
+    plan: free
+    region: frankfurt
+    rootDir: ia-tarification
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app.main:app --host 0.0.0.0 --port $PORT
+    healthCheckPath: /sante
+    autoDeploy: true
+    envVars:
+      - key: PYTHON_VERSION
+        value: 3.12.7
+
+  # ---------------------------------------------------------------- Site Angular (statique)
+  - type: web
+    name: yobalemasn
+    runtime: static
+    rootDir: frontend
+    buildCommand: npm ci && npx ng build
+    staticPublishPath: dist/frontend/browser
+    autoDeploy: true
+    envVars:
+      - key: NODE_VERSION
+        value: "22"
+    headers:
+      - path: /*
+        name: X-Content-Type-Options
+        value: nosniff
+      - path: /*
+        name: X-Frame-Options
+        value: DENY
+    routes:
+      # environment.prod.ts appelle /api sur le même domaine : Render relaie vers l'API (pas de CORS).
+      - type: rewrite
+        source: /api/*
+        destination: https://yobalemasn-api.onrender.com/api/*
+      # Application monopage : toute autre adresse sert index.html (routeur Angular).
+      - type: rewrite
+        source: /*
+        destination: /index.html

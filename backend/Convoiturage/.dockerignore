@@ -1,0 +1,7 @@
+target/
+uploads/
+.idea/
+.mvn/wrapper/maven-wrapper.jar
+application-local.yml
+*.iml
+HELP.md
