@@ -496,4 +496,9 @@ récupérable sous l'**étiquette Git `archive/lot1-complet`** (`git show archiv
   numéro et bouton Apple masqué, étapes du profil) ; `flutter test` dans `mobile` → 84 tests ;
   `python -m pytest` dans `ia-tarification` → 20 tests. Dans les tests d'intégration, utiliser des numéros de
   téléphone uniques : ils partagent la base, et l'immatriculation de test reprend les 4 derniers chiffres.
-
+- **Déploiement sur Render** (branche `deploiement-render`) : Blueprint [`render.yaml`](../render.yaml) à la racine —
+  base PostgreSQL 16 `yobalemasn-db` (PostGIS par la migration V1), API `yobalemasn-api` en Docker
+  (`backend/Convoiturage/Dockerfile`, profil `prod`, JDBC construit depuis `COVOITIA_DB_HOTE`/`_PORT`, secret JWT
+  généré par Render), service IA `yobalemasn-ia` (Python, `/sante`), site statique `yobalemasn` (`/api/*` relayé vers
+  l'API, le reste vers `index.html`). Région Francfort, offre gratuite (fichiers éphémères, base supprimée après 30 j).
+  Variables, étapes et limites : [`deploiement-render.md`](deploiement-render.md).
